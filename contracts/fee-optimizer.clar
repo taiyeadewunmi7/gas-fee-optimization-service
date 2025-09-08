@@ -92,10 +92,10 @@
   (var-get current-base-fee)
 )
 
-(define-read-only (get-network-congestion (block-height uint))
+(define-read-only (get-network-congestion (target-block uint))
   (default-to 
     { congestion-level: u0, average-fee: u0, success-rate: u100, transaction-count: u0, timestamp: u0 }
-    (map-get? network-metrics { block-height: block-height })
+    (map-get? network-metrics { block-height: target-block })
   )
 )
 
@@ -218,38 +218,34 @@
     (current-block block-height)
     (congestion-level (get-congestion-level-for-block current-block))
     (optimal-fee-result (calculate-optimal-fee priority congestion-level))
-    (nonce (+ current-block (random u1000)))
+    (nonce (+ current-block (mod (* current-block priority) u1000)))
   )
     (asserts! (not (var-get contract-paused)) ERR-NOT-AUTHORIZED)
     (asserts! (and (>= priority PRIORITY-LOW) (<= priority PRIORITY-URGENT)) ERR-INVALID-PRIORITY)
     (asserts! (> estimated-gas u0) ERR-INVALID-AMOUNT)
     
-    (match optimal-fee-result
-      optimal-fee (begin
-        (let (
-          (total-estimated-cost (* optimal-fee estimated-gas))
-          (expires-at (+ current-block u6)) ;; Valid for 6 blocks
-        )
-          (map-set fee-estimates
-            { user: user, nonce: nonce }
-            {
-              estimated-fee: total-estimated-cost,
-              priority-level: priority,
-              strategy-used: u1, ;; Default strategy
-              created-at: current-block,
-              expires-at: expires-at
-            }
-          )
-          
-          (ok { 
-            estimated-fee: total-estimated-cost,
-            expires-at: expires-at,
-            congestion-level: congestion-level,
-            nonce: nonce
-          })
-        )
+    (let (
+      (optimal-fee (unwrap-panic optimal-fee-result))
+      (total-estimated-cost (* optimal-fee estimated-gas))
+      (expires-at (+ current-block u6))
+    )
+      (map-set fee-estimates
+        { user: user, nonce: nonce }
+        {
+          estimated-fee: total-estimated-cost,
+          priority-level: priority,
+          strategy-used: u1,
+          created-at: current-block,
+          expires-at: expires-at
+        }
       )
-      error error
+      
+      (ok { 
+        estimated-fee: total-estimated-cost,
+        expires-at: expires-at,
+        congestion-level: congestion-level,
+        nonce: nonce
+      })
     )
   )
 )
@@ -325,9 +321,9 @@
 )
 
 ;; ===== PRIVATE FUNCTIONS =====
-(define-private (get-congestion-level-for-block (block-height uint))
+(define-private (get-congestion-level-for-block (target-block uint))
   (let (
-    (metrics (get-network-congestion block-height))
+    (metrics (get-network-congestion target-block))
   )
     (get congestion-level metrics)
   )
